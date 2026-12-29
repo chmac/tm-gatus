@@ -10,7 +10,6 @@ import (
 	"io"
 	"net/http"
 	"os"
-	"path/filepath"
 	"time"
 )
 
@@ -25,6 +24,7 @@ type sources struct {
 	destinations func(context.Context) ([]destination, error)
 	backups      func(context.Context) ([]backupInfo, error)
 	now          func() time.Time
+	agent        func() (*agent, error) // launchd agent for install/disable
 }
 
 type check struct {
@@ -34,16 +34,40 @@ type check struct {
 }
 
 func main() {
-	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr, sources{realDestinations, realBackups, time.Now}))
+	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr, sources{realDestinations, realBackups, time.Now, newAgent}))
 }
+
+const usage = `Usage:
+  tm-gatus [--config path] [--dry-run]   run the checks and report to Gatus
+  tm-gatus install [--config path]       install and enable the hourly launch agent
+  tm-gatus disable                       disable and remove the launch agent
+  tm-gatus --version
+
+Flags:
+`
 
 // run returns the exit code: 0 healthy, 1 a check failed, 2 a check could not
 // be evaluated or reported (config, execution or reporting error; wins over 1).
 func run(args []string, stdout, stderr io.Writer, src sources) int {
+	if len(args) > 0 && (args[0] == "install" || args[0] == "disable") {
+		a, err := src.agent()
+		if err != nil {
+			fmt.Fprintln(stderr, "tm-gatus:", err)
+			return 2
+		}
+		if args[0] == "install" {
+			return runInstall(args[1:], stdout, stderr, a)
+		}
+		return runDisable(stdout, stderr, a)
+	}
+
 	fs := flag.NewFlagSet("tm-gatus", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	home, _ := os.UserHomeDir()
-	cfgPath := fs.String("config", filepath.Join(home, ".config", "tm-gatus", "config.json"), "path to the JSON config file")
+	fs.Usage = func() {
+		fmt.Fprint(stderr, usage)
+		fs.PrintDefaults()
+	}
+	cfgPath := fs.String("config", defaultConfigPath(), "path to the JSON config file")
 	dry := fs.Bool("dry-run", false, "run the checks and print results without contacting Gatus")
 	showVersion := fs.Bool("version", false, "print the version and exit")
 	if err := fs.Parse(args); err != nil {
@@ -59,7 +83,7 @@ func run(args []string, stdout, stderr io.Writer, src sources) int {
 
 	cfg, err := loadConfig(*cfgPath)
 	if err != nil {
-		fmt.Fprintf(stderr, "tm-gatus: config %s: %v\n", *cfgPath, err)
+		fmt.Fprintln(stderr, "tm-gatus:", configError(*cfgPath, err))
 		return 2
 	}
 

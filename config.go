@@ -2,9 +2,11 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 )
@@ -22,6 +24,19 @@ type config struct {
 		MaxAge   string `json:"maxAge"`
 		maxAge   time.Duration
 	} `json:"backup"`
+}
+
+func defaultConfigPath() string {
+	home, _ := os.UserHomeDir()
+	return filepath.Join(home, ".config", "tm-gatus", "config.json")
+}
+
+// configError words a config failure for the user, with a hint when the file is missing.
+func configError(path string, err error) string {
+	if errors.Is(err, os.ErrNotExist) {
+		return fmt.Sprintf("config file not found: %s\n  Copy config.example.json there and edit it, or pass --config <path>.", path)
+	}
+	return fmt.Sprintf("config %s: %v", path, err)
 }
 
 func loadConfig(path string) (*config, error) {

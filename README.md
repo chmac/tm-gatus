@@ -36,9 +36,13 @@ JSON, default `~/.config/tm-gatus/config.json` (see `config.example.json`). Unkn
 tm-gatus                          # run checks and report to Gatus
 tm-gatus --config /path/to/config.json
 tm-gatus --dry-run                # run checks, print results, no HTTP requests
+tm-gatus install                  # install and enable the hourly launch agent
+tm-gatus disable                  # disable and remove the launch agent
 tm-gatus --version
 tm-gatus --help
 ```
+
+A missing or invalid config file exits `2` with a message saying what to fix.
 
 ```text
 Disk availability: OK
@@ -66,12 +70,28 @@ No elevated privileges. Both data sources below are readable by a normal user, i
 
 ## Scheduling
 
-launchd (recommended): edit paths in `com.example.tm-gatus.plist`, then
+### Launch agent (recommended)
 
 ```sh
-cp com.example.tm-gatus.plist ~/Library/LaunchAgents/
-launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.example.tm-gatus.plist
+tm-gatus install                      # install, enable and start the hourly agent
+tm-gatus install --config /path/to/config.json   # use a non-default config
+tm-gatus disable                      # stop the agent and remove it
 ```
+
+`install`:
+
+- checks your config first and refuses to install if it is missing or invalid;
+- writes `~/Library/LaunchAgents/com.chmac.tm-gatus.plist`, pointing at the **absolute path of the binary you ran** (so install the binary somewhere permanent, such as `/usr/local/bin`, before running it, and run `install` again if you move or upgrade it);
+- loads it into your login session (`launchctl bootstrap gui/<uid>`), where it runs immediately and then every hour;
+- logs to `~/Library/Logs/tm-gatus.log`.
+
+Running `install` again replaces the agent, so it is also how you apply a changed path or config. `disable` unloads the agent and deletes its plist; it is safe to repeat. Neither needs root.
+
+The agent runs only while you're logged in (it is a per-user LaunchAgent, which is what lets it read your config and run unprivileged). Missed runs while the Mac is asleep or logged out are caught by the Gatus heartbeat timeout. Run `install` from a normal desktop terminal session; over plain `ssh` without a login session `launchctl bootstrap` can fail.
+
+Check it with `launchctl print gui/$(id -u)/com.chmac.tm-gatus` and `tail ~/Library/Logs/tm-gatus.log`.
+
+### Cron
 
 Cron works too: `0 * * * * /usr/local/bin/tm-gatus >> /tmp/tm-gatus.log 2>&1`.
 
