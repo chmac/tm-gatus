@@ -48,7 +48,9 @@ func main() {
 }
 
 const usage = `Usage:
-  tm-gatus init [--config path] [--force]   interactively create the config file
+  tm-gatus init [--config path] [--force] [--no-register] [--yes]
+                                         create the config file if missing, then send an
+                                         initial success to Gatus (safe to re-run)
   tm-gatus [--config path] [--dry-run]   run the checks and report to Gatus
   tm-gatus install [--config path]       install and enable the hourly launch agent
   tm-gatus disable                       disable and remove the launch agent

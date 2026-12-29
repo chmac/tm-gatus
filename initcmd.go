@@ -2,11 +2,13 @@ package main
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -73,10 +75,12 @@ func (p *prompter) secret(label string, validate func(string) error) (string, er
 	return p.ask(label, "", validate)
 }
 
-// ttyHider returns an echo toggle when f is a terminal, else nil.
+// ttyHider returns an echo toggle when f is a real terminal, else nil.
+// (/dev/null is a character device too, so ask stty, which only succeeds on a tty.)
 func ttyHider(f *os.File) func(bool) {
-	fi, err := f.Stat()
-	if err != nil || fi.Mode()&os.ModeCharDevice == 0 {
+	probe := exec.Command("stty", "-g")
+	probe.Stdin = f
+	if probe.Run() != nil {
 		return nil
 	}
 	return func(on bool) {
@@ -117,30 +121,82 @@ func validMaxAge(s string) error {
 	return err
 }
 
-// runInit interactively creates the config file.
+func validYesNo(s string) error {
+	switch strings.ToLower(s) {
+	case "y", "yes", "n", "no":
+		return nil
+	}
+	return errors.New("please answer y or n")
+}
+
+// runInit makes sure a config file exists, then sends an initial success to
+// both Gatus endpoints so they exist and their heartbeat clock starts (while no
+// disk is mounted tm-gatus reports nothing). It is safe to run repeatedly: an
+// existing config is kept unless --force is given.
 func runInit(args []string, in io.Reader, hide func(bool), stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("tm-gatus init", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	path := fs.String("config", defaultConfigPath(), "where to write the config file")
-	force := fs.Bool("force", false, "overwrite an existing config file")
+	path := fs.String("config", defaultConfigPath(), "config file to create or use")
+	force := fs.Bool("force", false, "recreate the config file even if it exists")
+	noRegister := fs.Bool("no-register", false, "don't send the initial success to Gatus")
+	yes := fs.Bool("yes", false, "don't ask before sending the initial success (for scripts)")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return 0
 		}
 		return 2
 	}
-	if _, err := os.Stat(*path); err == nil && !*force {
-		fmt.Fprintf(stderr, "tm-gatus: %s already exists (use --force to overwrite it)\n", *path)
-		return 2
+	p := &prompter{in: bufio.NewReader(in), out: stdout, hide: hide}
+
+	var cfg *config
+	var err error
+	created := false
+	if _, statErr := os.Stat(*path); statErr == nil && !*force {
+		if cfg, err = loadConfig(*path); err != nil {
+			fmt.Fprintf(stderr, "tm-gatus: existing config %s is invalid: %v\n  Fix it, or run init --force to recreate it.\n", *path, err)
+			return 2
+		}
+		fmt.Fprintf(stdout, "Config %s already exists; keeping it (use --force to recreate it).\n", *path)
+	} else {
+		if cfg, err = createConfig(*path, *force, p, stdout); err != nil {
+			fmt.Fprintln(stderr, "tm-gatus: init:", err)
+			return 2
+		}
+		created = true
 	}
 
+	if !*noRegister {
+		// Terminal runs are asked (unless --yes); scripted runs (no terminal) just send.
+		if hide != nil && !*yes {
+			ans, err := p.ask("Send an initial success to Gatus now, so the endpoints exist and the heartbeat starts? (y/n)", "y", validYesNo)
+			if err != nil {
+				fmt.Fprintln(stderr, "tm-gatus: init:", err)
+				return 2
+			}
+			if strings.HasPrefix(strings.ToLower(ans), "n") {
+				fmt.Fprintln(stdout, "Skipped. Without a first report, Gatus can't alert if no disk is ever connected.")
+				return 0
+			}
+		}
+		if err := registerEndpoints(context.Background(), &http.Client{Timeout: httpTimeout}, cfg, stdout); err != nil {
+			fmt.Fprintln(stderr, "tm-gatus: init:", err)
+			return 2
+		}
+	}
+	if created {
+		fmt.Fprintf(stdout, "\nNext steps:\n  tm-gatus --dry-run                 check what would be reported\n  tm-gatus install                   run it hourly\n")
+	}
+	return 0
+}
+
+// createConfig asks for each setting and writes the config file.
+func createConfig(path string, force bool, p *prompter, stdout io.Writer) (*config, error) {
 	host, _ := os.Hostname()
 	diskDef, backupDef := endpointDefaults(host)
-	p := &prompter{in: bufio.NewReader(in), out: stdout, hide: hide}
 
 	var c config
 	var err error
-	fmt.Fprintf(stdout, "Creating %s. Press Enter to accept a [default].\n\n", *path)
+	fmt.Fprintf(stdout, "Creating %s. Press Enter to accept a [default].\n\n", path)
 	if c.Gatus.URL, err = p.ask("Gatus base URL, without the /api path (e.g. http://monitor:8080)", "", func(s string) error {
 		if s == "" {
 			return errors.New("a value is required")
@@ -159,24 +215,23 @@ func runInit(args []string, in io.Reader, hide func(bool), stdout, stderr io.Wri
 		c.Backup.MaxAge, err = p.ask("Maximum backup age (e.g. 24h, 168h)", "24h", validMaxAge)
 	}
 	if err != nil {
-		fmt.Fprintln(stderr, "tm-gatus: init:", err)
-		return 2
+		return nil, err
 	}
 
 	data, err := json.MarshalIndent(&c, "", "  ")
-	if err == nil {
-		data = append(data, '\n')
-		_, err = parseConfig(data) // never write a file we would then reject
-	}
-	if err == nil {
-		err = writeConfigFile(*path, data, *force)
-	}
 	if err != nil {
-		fmt.Fprintln(stderr, "tm-gatus: init:", err)
-		return 2
+		return nil, err
 	}
-	fmt.Fprintf(stdout, "\nWrote %s\n\nNext steps:\n  tm-gatus --dry-run                 check what would be reported\n  tm-gatus install                   run it hourly\n", *path)
-	return 0
+	data = append(data, '\n')
+	parsed, err := parseConfig(data) // never write a file we would then reject
+	if err != nil {
+		return nil, err
+	}
+	if err := writeConfigFile(path, data, force); err != nil {
+		return nil, err
+	}
+	fmt.Fprintf(stdout, "\nWrote %s\n", path)
+	return parsed, nil
 }
 
 // writeConfigFile writes the file readable by the owner only; it holds a token.

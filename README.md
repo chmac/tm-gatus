@@ -20,7 +20,7 @@ It needs no root and no Full Disk Access, uses only the Go standard library, and
                          # and copies this Mac's one to ./tm-gatus
                          # GO="pkgx go" ./build.sh  to build through pkgx
 sudo install -m 755 tm-gatus /usr/local/bin/tm-gatus
-tm-gatus init            # asks for the settings and writes the config file
+tm-gatus init            # creates the config file if missing, then sends a first success to Gatus
 tm-gatus --dry-run       # check it
 tm-gatus install         # run it hourly (see Scheduling)
 ```
@@ -79,7 +79,31 @@ The version comes from git tags: `git tag -a v0.1.0 -m "..."` on a release commi
 | Backup freshness endpoint | `tm_<hostname>-fresh` |
 | Maximum backup age | `24h` |
 
-Each answer is validated as you give it and re-asked if wrong. The directory is created mode `0700` and the file `0600`, as it holds the token. `init` refuses to overwrite an existing file unless you pass `--force`, and `--config <path>` writes elsewhere. Answers can also be piped in, one per line, for scripted setup (the token is then not hidden).
+Each answer is validated as you give it and re-asked if wrong. The directory is created mode `0700` and the file `0600`, as it holds the token. `--config <path>` writes elsewhere. Answers can also be piped in, one per line, for scripted setup (the token is then not hidden).
+
+### Registering with Gatus (the first report)
+
+While no backup disk is mounted `tm-gatus` reports nothing, so a brand-new endpoint would never receive anything and Gatus would have nothing to time out. To avoid that, `init` ends by sending one `success=true` to both endpoints. This makes them exist in Gatus and starts their heartbeat clock. It also tests the setup straight away: a wrong token (401) or a mistyped endpoint name (404) fails now, not weeks later. The success is a placeholder, not a measurement.
+
+`init` is safe to run repeatedly:
+
+- **Config missing:** it asks the questions above and writes the file.
+- **Config exists:** it is validated and kept (an invalid one is reported, and `--force` recreates it); `--force` also recreates a valid one.
+- **Then it registers.** Run from a terminal it asks `(y/n)` first, default yes; `--yes` skips the question. With no terminal (a script) it just sends. `--no-register` skips this step. If sending fails, the config is kept and `init` exits `2`.
+
+Registering resets the heartbeat clock each time, so don't run `init` on every provisioning run. A re-run after a long disconnection would hide the missing reports.
+
+### Provisioning with chezmoi
+
+chezmoi writes the config file from a template, so `init` finds it, keeps it, and registers. Use a `run_once_` script so it runs once per Mac, for example `run_once_after_tm-gatus.sh.tmpl`:
+
+```sh
+#!/bin/sh
+tm-gatus init --yes  # config comes from the chezmoi template; this registers with Gatus
+tm-gatus install   # runs hourly via launchd
+```
+
+(`run_onchange_` instead re-runs it whenever the script's contents change, such as after you edit it.)
 
 The endpoint names are Gatus endpoint keys, `<group>_<name>`: they must match the `external-endpoints` in your Gatus config (see `gatus.example.yaml`).
 
@@ -93,7 +117,7 @@ JSON, default `~/.config/tm-gatus/config.json` (see `config.example.json`, or pr
 tm-gatus                          # run checks and report to Gatus
 tm-gatus --config /path/to/config.json
 tm-gatus --dry-run                # run checks, print results, no HTTP requests
-tm-gatus init                     # interactively create the config file
+tm-gatus init                     # create the config if missing, then register with Gatus
 tm-gatus install                  # install and enable the hourly launch agent
 tm-gatus disable                  # disable and remove the launch agent
 tm-gatus --version
