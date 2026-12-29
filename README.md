@@ -14,17 +14,17 @@ It needs no root and no Full Disk Access, uses only the Go standard library, and
 ## Build and install
 
 ```sh
-go build -ldflags "-X main.version=$(git describe --tags --always)" -o tm-gatus .
-
-# Optional universal binary (Apple Silicon + Intel)
-GOARCH=arm64 go build -o tm-gatus-arm64 . && GOARCH=amd64 go build -o tm-gatus-amd64 .
-lipo -create -output tm-gatus tm-gatus-arm64 tm-gatus-amd64
-
+./build.sh               # universal binary (Apple Silicon + Intel) at ./tm-gatus
+                         # GO="pkgx go" ./build.sh  to build through pkgx
 sudo install -m 755 tm-gatus /usr/local/bin/tm-gatus
 tm-gatus init            # asks for the settings and writes the config file
 tm-gatus --dry-run       # check it
 tm-gatus install         # run it hourly (see Scheduling)
 ```
+
+### Versions
+
+The version comes from git tags: `git tag -a v0.1.0 -m "..."` on a release commit. `build.sh` stamps `tm-gatus --version` with `git describe`: `v0.1.0` exactly on the tag, `v0.1.0-3-gec4f2cc` three commits after it, with `-dirty` appended for uncommitted changes. A plain `go build` without the stamp reports `dev`.
 
 ## Configuration
 
