@@ -21,14 +21,32 @@ GOARCH=arm64 go build -o tm-gatus-arm64 . && GOARCH=amd64 go build -o tm-gatus-a
 lipo -create -output tm-gatus tm-gatus-arm64 tm-gatus-amd64
 
 sudo install -m 755 tm-gatus /usr/local/bin/tm-gatus
-mkdir -p ~/.config/tm-gatus
-cp config.example.json ~/.config/tm-gatus/config.json   # then edit it
-chmod 600 ~/.config/tm-gatus/config.json                # it contains the token
+tm-gatus init            # asks for the settings and writes the config file
+tm-gatus --dry-run       # check it
+tm-gatus install         # run it hourly (see Scheduling)
 ```
 
 ## Configuration
 
-JSON, default `~/.config/tm-gatus/config.json` (see `config.example.json`). Unknown keys are rejected. `maxAge` uses Go duration syntax (`24h`, `90m`; there is no `d` unit, use `168h`).
+### Creating it: `tm-gatus init`
+
+`tm-gatus init` asks for each setting and writes `~/.config/tm-gatus/config.json`:
+
+| Question | Default |
+|---|---|
+| Gatus base URL | none. Scheme, host and port only, e.g. `http://monitor:8080` (a proxy subpath like `https://example.com/gatus` is fine). No `/api/...` path: tm-gatus appends `/api/v1/endpoints/<endpoint>/external` itself, and such URLs are rejected. |
+| Gatus token (typed hidden) | none. One token is used for both checks, so both Gatus external endpoints must be configured with this same `token` |
+| Disk availability endpoint | `tm_<hostname>-connected` |
+| Backup freshness endpoint | `tm_<hostname>-fresh` |
+| Maximum backup age | `24h` |
+
+Each answer is validated as you give it and re-asked if wrong. The directory is created mode `0700` and the file `0600`, as it holds the token. `init` refuses to overwrite an existing file unless you pass `--force`, and `--config <path>` writes elsewhere. Answers can also be piped in, one per line, for scripted setup (the token is then not hidden).
+
+The endpoint names are Gatus endpoint keys, `<group>_<name>`: they must match the `external-endpoints` in your Gatus config (see `gatus.example.yaml`).
+
+### Format
+
+JSON, default `~/.config/tm-gatus/config.json` (see `config.example.json`, or provision it with chezmoi). Unknown keys are rejected. `maxAge` uses Go duration syntax (`24h`, `90m`; there is no `d` unit, use `168h`).
 
 ## Usage
 
@@ -36,6 +54,7 @@ JSON, default `~/.config/tm-gatus/config.json` (see `config.example.json`). Unkn
 tm-gatus                          # run checks and report to Gatus
 tm-gatus --config /path/to/config.json
 tm-gatus --dry-run                # run checks, print results, no HTTP requests
+tm-gatus init                     # interactively create the config file
 tm-gatus install                  # install and enable the hourly launch agent
 tm-gatus disable                  # disable and remove the launch agent
 tm-gatus --version
@@ -96,6 +115,8 @@ Check it with `launchctl print gui/$(id -u)/com.chmac.tm-gatus` and `tail ~/Libr
 Cron works too: `0 * * * * /usr/local/bin/tm-gatus >> /tmp/tm-gatus.log 2>&1`.
 
 ## Gatus
+
+**Both endpoints must use the same token.** `tm-gatus` has a single `gatus.token` and sends it with both reports, so set the same `token:` on the disk and freshness endpoints in Gatus; a mismatch gets a 401 on one report and exit code `2`. A separate token per Mac is fine.
 
 See `gatus.example.yaml`: two external endpoints per Mac, a 2h heartbeat (the tool runs hourly, tolerating one missed run) and 168h (seven day) reminder intervals. The endpoint key is `<group>_<name>`.
 

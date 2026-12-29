@@ -25,6 +25,8 @@ type sources struct {
 	backups      func(context.Context) ([]backupInfo, error)
 	now          func() time.Time
 	agent        func() (*agent, error) // launchd agent for install/disable
+	stdin        io.Reader              // answers for init
+	hide         func(bool)             // toggles terminal echo for init's token prompt (nil: don't)
 }
 
 type check struct {
@@ -34,10 +36,19 @@ type check struct {
 }
 
 func main() {
-	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr, sources{realDestinations, realBackups, time.Now, newAgent}))
+	src := sources{
+		destinations: realDestinations,
+		backups:      realBackups,
+		now:          time.Now,
+		agent:        newAgent,
+		stdin:        os.Stdin,
+		hide:         ttyHider(os.Stdin),
+	}
+	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr, src))
 }
 
 const usage = `Usage:
+  tm-gatus init [--config path] [--force]   interactively create the config file
   tm-gatus [--config path] [--dry-run]   run the checks and report to Gatus
   tm-gatus install [--config path]       install and enable the hourly launch agent
   tm-gatus disable                       disable and remove the launch agent
@@ -49,6 +60,9 @@ Flags:
 // run returns the exit code: 0 healthy, 1 a check failed, 2 a check could not
 // be evaluated or reported (config, execution or reporting error; wins over 1).
 func run(args []string, stdout, stderr io.Writer, src sources) int {
+	if len(args) > 0 && args[0] == "init" {
+		return runInit(args[1:], src.stdin, src.hide, stdout, stderr)
+	}
 	if len(args) > 0 && (args[0] == "install" || args[0] == "disable") {
 		a, err := src.agent()
 		if err != nil {

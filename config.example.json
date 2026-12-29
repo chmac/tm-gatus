@@ -4,10 +4,10 @@
     "token": "secret"
   },
   "disk": {
-    "endpoint": "backups_macbook-disk"
+    "endpoint": "tm_macbook-connected"
   },
   "backup": {
-    "endpoint": "backups_macbook-freshness",
+    "endpoint": "tm_macbook-fresh",
     "maxAge": "24h"
   }
 }

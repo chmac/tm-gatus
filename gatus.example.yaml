@@ -1,6 +1,6 @@
 # Gatus configuration for tm-gatus. One pair of external endpoints per Mac.
 # The endpoint key Gatus uses in the API is "<group>_<name>", so
-# group "backups" + name "macbook-disk" matches disk.endpoint in config.json.
+# group "tm" + name "macbook-connected" matches disk.endpoint in config.json.
 #
 # tm-gatus runs hourly, so a 2h heartbeat tolerates one missed run (laptop
 # asleep or off). If no report arrives within the interval Gatus marks the
@@ -12,8 +12,8 @@ alerting:
     webhook-url: "https://hooks.slack.com/services/XXX/YYY/ZZZ"
 
 external-endpoints:
-  - name: macbook-disk
-    group: backups
+  - name: macbook-connected
+    group: tm
     token: "secret" # must match gatus.token in config.json
     heartbeat:
       interval: 2h
@@ -24,8 +24,8 @@ external-endpoints:
         send-on-resolved: true
         minimum-reminder-interval: 168h
 
-  - name: macbook-freshness
-    group: backups
+  - name: macbook-fresh
+    group: tm
     token: "secret"
     heartbeat:
       interval: 2h

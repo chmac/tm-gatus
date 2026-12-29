@@ -55,12 +55,11 @@ func parseConfig(data []byte) (*config, error) {
 		return nil, fmt.Errorf("invalid JSON: %w", err)
 	}
 
-	u, err := url.Parse(c.Gatus.URL)
 	switch {
 	case c.Gatus.URL == "":
 		return nil, fmt.Errorf("gatus.url is required")
-	case err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "":
-		return nil, fmt.Errorf("gatus.url %q must be an http(s) URL", c.Gatus.URL)
+	case checkURL(c.Gatus.URL) != nil:
+		return nil, fmt.Errorf("gatus.url: %w", checkURL(c.Gatus.URL))
 	case c.Gatus.Token == "":
 		return nil, fmt.Errorf("gatus.token is required")
 	case c.Disk.Endpoint == "":
@@ -71,12 +70,32 @@ func parseConfig(data []byte) (*config, error) {
 		return nil, fmt.Errorf("backup.maxAge is required")
 	}
 
-	c.Backup.maxAge, err = time.ParseDuration(c.Backup.MaxAge)
-	if err != nil {
+	var err error
+	if c.Backup.maxAge, err = checkMaxAge(c.Backup.MaxAge); err != nil {
 		return nil, fmt.Errorf("backup.maxAge: %w", err)
 	}
-	if c.Backup.maxAge <= 0 {
-		return nil, fmt.Errorf("backup.maxAge must be positive, got %q", c.Backup.MaxAge)
-	}
 	return &c, nil
+}
+
+func checkURL(s string) error {
+	u, err := url.Parse(s)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return fmt.Errorf("%q must be an http(s) URL, e.g. http://monitor:8080", s)
+	}
+	// The API path is added by tm-gatus; a full API URL would only 404 later.
+	if strings.Contains(u.Path+"/", "/api/") || u.RawQuery != "" || u.Fragment != "" {
+		return fmt.Errorf("%q should be the Gatus base URL only, e.g. http://monitor:8080 (no /api path, query or fragment)", s)
+	}
+	return nil
+}
+
+func checkMaxAge(s string) (time.Duration, error) {
+	d, err := time.ParseDuration(s)
+	if err != nil {
+		return 0, err
+	}
+	if d <= 0 {
+		return 0, fmt.Errorf("must be positive, got %q", s)
+	}
+	return d, nil
 }
