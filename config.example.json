@@ -1,0 +1,13 @@
+{
+  "gatus": {
+    "url": "http://monitor:8080",
+    "token": "secret"
+  },
+  "disk": {
+    "endpoint": "backups_macbook-disk"
+  },
+  "backup": {
+    "endpoint": "backups_macbook-freshness",
+    "maxAge": "24h"
+  }
+}
