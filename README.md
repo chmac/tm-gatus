@@ -14,13 +14,36 @@ It needs no root and no Full Disk Access, uses only the Go standard library, and
 ## Build and install
 
 ```sh
-./build.sh               # universal binary (Apple Silicon + Intel) at ./tm-gatus
+./build.sh               # builds dist/arm64/tm-gatus and dist/amd64/tm-gatus,
+                         # and copies this Mac's one to ./tm-gatus
                          # GO="pkgx go" ./build.sh  to build through pkgx
 sudo install -m 755 tm-gatus /usr/local/bin/tm-gatus
 tm-gatus init            # asks for the settings and writes the config file
 tm-gatus --dry-run       # check it
 tm-gatus install         # run it hourly (see Scheduling)
 ```
+
+### Releases (GitHub Actions)
+
+`.github/workflows/ci.yml` runs `go vet` and `go test` on every push to `main`, on pull requests, and on demand (Actions tab, "Run workflow"). Pushing a tag that starts with `v` also builds a release:
+
+```sh
+git tag -a v0.1.1 -m "What changed"
+git push origin v0.1.1
+```
+
+After the tests pass, the workflow runs `build.sh` and publishes a GitHub Release for the tag containing `tm-gatus_<tag>_darwin_arm64.tar.gz`, `tm-gatus_<tag>_darwin_amd64.tar.gz` and `SHA256SUMS`. It refuses to release a tag that isn't on `main`. If a release goes wrong, delete the release and the tag (locally and on GitHub) and tag again.
+
+Install a release on a Mac (use `gh` or `curl`; a browser download adds a quarantine flag that blocks the unsigned binary, which `xattr -d com.apple.quarantine tm-gatus` clears):
+
+```sh
+gh release download v0.1.1 --repo chmac/tm-gatus --pattern '*darwin_arm64.tar.gz' --pattern SHA256SUMS
+shasum -a 256 -c SHA256SUMS --ignore-missing
+tar -xzf tm-gatus_v0.1.1_darwin_arm64.tar.gz
+sudo install -m 755 tm-gatus /usr/local/bin/tm-gatus
+```
+
+The binaries are built without cgo and are not code-signed or notarised. Name resolution still uses the macOS system resolver, so `.local` (mDNS) and split-DNS hostnames work for `gatus.url`.
 
 ### Versions
 
