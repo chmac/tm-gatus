@@ -25,12 +25,7 @@ tm-gatus install         # run it hourly (see Scheduling)
 
 ### Releases (GitHub Actions)
 
-`.github/workflows/ci.yml` runs `go vet` and `go test` on every push to `main`, on pull requests, and on demand (Actions tab, "Run workflow"). Pushing a tag that starts with `v` also builds a release:
-
-```sh
-git tag -a v0.1.1 -m "What changed"
-git push origin v0.1.1
-```
+`.github/workflows/ci.yml` runs `go vet` and `go test` on every push to `main`, on pull requests, and on demand (Actions tab, "Run workflow"). Pushing a tag that starts with `v` also builds a release. See "Making a release" below.
 
 After the tests pass, the workflow runs `build.sh` and publishes a GitHub Release for the tag containing `tm-gatus_<tag>_darwin_arm64.tar.gz`, `tm-gatus_<tag>_darwin_amd64.tar.gz` and `SHA256SUMS`. It refuses to release a tag that isn't on `main`. If a release goes wrong, delete the release and the tag (locally and on GitHub) and tag again.
 
@@ -44,6 +39,25 @@ sudo install -m 755 tm-gatus /usr/local/bin/tm-gatus
 ```
 
 The binaries are built without cgo and are not code-signed or notarised. Name resolution still uses the macOS system resolver, so `.local` (mDNS) and split-DNS hostnames work for `gatus.url`.
+
+### Making a release
+
+There is no version number in the code. The version is the git tag, and a tag push is the whole release process.
+
+1. Commit everything and push `main`. Wait for the CI run on `main` to go green.
+2. Pick the next version ([semver](https://semver.org): `vMAJOR.MINOR.PATCH`). See the latest with:
+   ```sh
+   git describe --tags --abbrev=0
+   ```
+   Bump PATCH for fixes (`v0.1.0` to `v0.1.1`), MINOR for new features (`v0.2.0`), and MAJOR for breaking changes such as an incompatible config format (`v1.0.0`).
+3. Tag the current commit and push the tag:
+   ```sh
+   git tag -a v0.1.1 -m "What changed"
+   git push origin v0.1.1
+   ```
+4. Watch the `release` job on the repo's Actions tab. When it finishes, the release appears under Releases with the tarballs and `SHA256SUMS`.
+
+Use an annotated tag (`-a`, so `git describe` counts it) and tag a commit that is on `main`; the workflow refuses to release a tag on any other commit. To redo a release, delete the GitHub release and the tag (`git push origin --delete v0.1.1 && git tag -d v0.1.1`) and tag again. Never reuse a version number that was released and installed somewhere.
 
 ### Versions
 
