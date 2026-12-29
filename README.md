@@ -2,12 +2,14 @@
 
 A small, stateless, read-only Go CLI that checks macOS Time Machine and reports to [Gatus](https://github.com/TwiN/gatus) external endpoints. Run it hourly from launchd or cron. Gatus handles alerts, reminders, recovery and missing heartbeats.
 
-Two independent checks are reported on every run:
+Two checks are reported on every run **while a Time Machine destination is mounted**:
 
-| Check | Endpoint | OK when |
+| Check | Endpoint | Reported as |
 |---|---|---|
-| Disk availability | `disk.endpoint` | at least one configured destination is mounted |
-| Backup freshness | `backup.endpoint` | the newest completed backup on **any** destination (mounted or not) is within `maxAge` |
+| Disk availability | `disk.endpoint` | success (a destination is mounted) |
+| Backup freshness | `backup.endpoint` | success if the newest completed backup on any destination is within `maxAge`, failure if older or none exists |
+
+**When no destination is mounted, nothing is reported at all.** A backup disk that is often unplugged is not an incident, so there is no instant failure. Gatus notices the silence through each endpoint's heartbeat timeout, and keeps track of when the last success arrived. Set the heartbeat interval to how long a disk may stay disconnected before you want an alert (see `gatus.example.yaml`). The disk endpoint therefore only ever receives successes; its alert is the heartbeat.
 
 It needs no root and no Full Disk Access, uses only the Go standard library, and never starts backups, mounts disks, or modifies preferences or snapshots.
 
@@ -114,11 +116,13 @@ Backup freshness: FAIL
 
 ### Exit codes
 
-- `0`: all checks passed and reports were delivered
-- `1`: a check ran and found a problem (unhealthy backup)
+- `0`: all checks passed and reports were delivered, or no destination was mounted so nothing was reported
+- `1`: a destination is mounted and the backup is too old or missing (the failure was reported)
 - `2`: configuration, execution or reporting error (health could not be determined or reported). This takes precedence over `1`.
 
-A check that cannot be evaluated (for example `plutil` fails) is **not** reported to Gatus as a failure; the Gatus heartbeat timeout will flag it.
+A check that cannot be evaluated (for example `plutil` fails) is **not** reported to Gatus as a failure; the Gatus heartbeat timeout will flag it. If the mount state itself can't be determined, nothing is reported.
+
+With `--dry-run` or when no destination is mounted, the results are still printed, followed by `No destination is mounted: nothing reported to Gatus.`
 
 ## Permissions
 
@@ -155,7 +159,9 @@ Cron works too: `0 * * * * /usr/local/bin/tm-gatus >> /tmp/tm-gatus.log 2>&1`.
 
 **Both endpoints must use the same token.** `tm-gatus` has a single `gatus.token` and sends it with both reports, so set the same `token:` on the disk and freshness endpoints in Gatus; a mismatch gets a 401 on one report and exit code `2`. A separate token per Mac is fine.
 
-See `gatus.example.yaml`: two external endpoints per Mac, a 2h heartbeat (the tool runs hourly, tolerating one missed run) and 168h (seven day) reminder intervals. The endpoint key is `<group>_<name>`.
+See `gatus.example.yaml`: two external endpoints per Mac, a heartbeat interval and 168h (seven day) reminder intervals. The endpoint key is `<group>_<name>`.
+
+The heartbeat interval is your tolerance for a disconnected disk, because that is the only time reports stop: with `72h`, Gatus raises the alert when no success has arrived for three days. Choose it per endpoint if you like; for example a shorter one on the freshness endpoint is pointless, as it is only reported while a disk is connected. Note that a Mac that is off or asleep also stops reporting, and is treated the same way.
 
 ## How it works, and undocumented Apple interfaces
 

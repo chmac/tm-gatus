@@ -2,9 +2,10 @@
 # The endpoint key Gatus uses in the API is "<group>_<name>", so
 # group "tm" + name "macbook-connected" matches disk.endpoint in config.json.
 #
-# tm-gatus runs hourly, so a 2h heartbeat tolerates one missed run (laptop
-# asleep or off). If no report arrives within the interval Gatus marks the
-# endpoint unhealthy; this also covers the Mac being off or tm-gatus broken.
+# tm-gatus runs hourly but reports NOTHING while no backup disk is mounted.
+# The heartbeat interval is therefore how long the disk may stay disconnected
+# (or the Mac off, or tm-gatus broken) before Gatus marks the endpoint
+# unhealthy and alerts. 72h = three days; adjust to taste.
 # Alerts repeat every 7 days (168h) while unhealthy and notify on recovery.
 
 alerting:
@@ -16,7 +17,7 @@ external-endpoints:
     group: tm
     token: "secret" # must match gatus.token in config.json
     heartbeat:
-      interval: 2h
+      interval: 72h
     alerts:
       - type: slack
         failure-threshold: 1
@@ -28,7 +29,7 @@ external-endpoints:
     group: tm
     token: "secret"
     heartbeat:
-      interval: 2h
+      interval: 72h
     alerts:
       - type: slack
         failure-threshold: 1

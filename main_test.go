@@ -67,33 +67,64 @@ func TestRunHealthyReportsBoth(t *testing.T) {
 	}
 }
 
-func TestRunUnhealthyExitsOne(t *testing.T) {
+func TestRunStaleBackupExitsOneAndIsReported(t *testing.T) {
 	g := newFakeGatus(t, nil)
 	src := healthy()
-	src.destinations = func(context.Context) ([]destination, error) { return []destination{{Name: "ub"}}, nil }
+	src.backups = func(context.Context) ([]backupInfo, error) {
+		return []backupInfo{{Name: "tb", Snapshots: []time.Time{now.Add(-49 * time.Hour)}}}, nil
+	}
 	var out, errb bytes.Buffer
 	if code := run([]string{"--config", writeConfig(t, g.URL)}, &out, &errb, src); code != 1 {
 		t.Fatalf("code = %d, stderr: %s", code, errb.String())
 	}
-	if !strings.HasPrefix(g.posts["backups_macbook-disk"], "error=") && !strings.Contains(g.posts["backups_macbook-disk"], "success=false") {
+	if g.posts["backups_macbook-disk"] != "success=true" {
 		t.Errorf("disk report = %q", g.posts["backups_macbook-disk"])
 	}
-	if g.posts["backups_macbook-freshness"] != "success=true" {
-		t.Errorf("freshness is independent of the disk, got %q", g.posts["backups_macbook-freshness"])
+	if !strings.HasPrefix(g.posts["backups_macbook-freshness"], "error=") && !strings.Contains(g.posts["backups_macbook-freshness"], "success=false") {
+		t.Errorf("freshness report = %q", g.posts["backups_macbook-freshness"])
 	}
 }
 
-func TestRunDiskDisconnectedStillEvaluatesFreshness(t *testing.T) {
+// With no destination mounted nothing is reported at all (not a failure, not
+// even a freshness result); Gatus notices through its heartbeat timeout.
+func TestRunNoMountedDestinationReportsNothing(t *testing.T) {
+	cases := map[string][]destination{
+		"all disconnected": {{Name: "ub"}, {Name: "tb"}},
+		"none configured":  nil,
+	}
+	for name, dests := range cases {
+		t.Run(name, func(t *testing.T) {
+			g := newFakeGatus(t, nil)
+			src := healthy()
+			src.destinations = func(context.Context) ([]destination, error) { return dests, nil }
+			// Even a stale backup must not be reported while nothing is mounted.
+			src.backups = func(context.Context) ([]backupInfo, error) {
+				return []backupInfo{{Name: "tb", Snapshots: []time.Time{now.Add(-1000 * time.Hour)}}}, nil
+			}
+			var out, errb bytes.Buffer
+			if code := run([]string{"--config", writeConfig(t, g.URL)}, &out, &errb, src); code != 0 {
+				t.Fatalf("code = %d, want 0; stderr: %s", code, errb.String())
+			}
+			if len(g.posts) != 0 {
+				t.Errorf("reported to Gatus: %v", g.posts)
+			}
+			if !strings.Contains(out.String(), "nothing reported to Gatus") {
+				t.Errorf("stdout:\n%s", out.String())
+			}
+		})
+	}
+}
+
+func TestRunUnknownMountStateReportsNothing(t *testing.T) {
 	g := newFakeGatus(t, nil)
 	src := healthy()
-	src.destinations = func(context.Context) ([]destination, error) { return []destination{{Name: "tb"}}, nil }
+	src.destinations = func(context.Context) ([]destination, error) { return nil, errors.New("tmutil failed") }
 	var out, errb bytes.Buffer
-	run([]string{"--config", writeConfig(t, g.URL)}, &out, &errb, src)
-	if g.posts["backups_macbook-freshness"] != "success=true" {
-		t.Errorf("posts = %v", g.posts)
+	if code := run([]string{"--config", writeConfig(t, g.URL)}, &out, &errb, src); code != 2 {
+		t.Fatalf("code = %d, want 2", code)
 	}
-	if !strings.Contains(out.String(), "Disk availability: FAIL") || !strings.Contains(out.String(), "Backup freshness: OK") {
-		t.Errorf("stdout:\n%s", out.String())
+	if len(g.posts) != 0 {
+		t.Errorf("reported to Gatus although mount state is unknown: %v", g.posts)
 	}
 }
 

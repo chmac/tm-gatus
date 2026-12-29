@@ -118,6 +118,11 @@ func run(args []string, stdout, stderr io.Writer, src sources) int {
 		backup.res = checkFreshness(infos, src.now(), cfg.Backup.maxAge, cfg.Backup.MaxAge)
 	}
 
+	// Nothing is reported while no destination is mounted (a laptop's backup
+	// disk is often unplugged). Gatus notices the missing reports through the
+	// endpoints' heartbeat timeout and remembers the last success itself.
+	mounted := disk.err == nil && disk.res.OK
+
 	code := 0
 	client := &http.Client{Timeout: httpTimeout}
 	for _, c := range []check{disk, backup} {
@@ -127,6 +132,9 @@ func run(args []string, stdout, stderr io.Writer, src sources) int {
 			continue
 		}
 		printResult(stdout, c)
+		if !mounted {
+			continue
+		}
 		if !c.res.OK && code < 1 {
 			code = 1
 		}
@@ -137,6 +145,12 @@ func run(args []string, stdout, stderr io.Writer, src sources) int {
 			fmt.Fprintf(stderr, "%s: ERROR: %v\n", c.title, err)
 			code = 2
 		}
+	}
+	switch {
+	case disk.err != nil:
+		fmt.Fprintln(stderr, "Nothing reported: could not tell whether a destination is mounted.")
+	case !mounted:
+		fmt.Fprintln(stdout, "\nNo destination is mounted: nothing reported to Gatus.")
 	}
 	return code
 }
